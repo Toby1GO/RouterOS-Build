@@ -1,7 +1,7 @@
 # RouterOS 私有构建
 
-GitHub Actions 每天北京时间 06:23 检查官方 RouterOS 7 **stable**。如果当前版本还没有成功发布，工作流会自动构建、校验并创建 Release。已发布的版本会跳过，失败后下次检查会重试。
-需要立即重建时，选择 Actions → **Build and release RouterOS** → **Run workflow**，无需填写版本。取消勾选 `release` 可只生成构建产物。打包前会再次确认 stable 版本，避免混用不同版本的文件。
+仅手动运行。选择 Actions → **Build and release RouterOS** → **Run workflow**，每次都会自动获取官方 RouterOS 7 最新 **stable**，无需填写版本号。已发布的版本也可以重建。
+默认在校验通过后创建 Release。取消勾选 `release` 可只生成构建产物。打包前会再次确认 stable 版本，避免混用不同版本的文件。
 完成后到 Releases，按下载表选择安装镜像或 CHR 磁盘。Windows 激活器及其编译文件仅保留本地，不再上传。
 
 ## 下载选择
@@ -22,7 +22,7 @@ CHR 两版系统分区相同，启动分区分别为 ext2（Legacy）和 FAT16�
 UEFI 需要关闭 Secure Boot。请先看 Release 的 CHR 说明或 `chr-build.json` 的 `mode` 字段。
 
 - `local` 表示原始 keyman 文件与已验证的组件完全相同，且本地 Renew 模拟检查通过。账号和密码均为 `loulan`，等级为 `p-unlimited`。`profile` 是组件最初验证时的版本，镜像版本以 `version` 为准。
-- `official` 表示组件发生变化。CHR 保留官方授权，不含本地 Renew。Legacy 使用官方原盘，UEFI 仅转换启动分区。核对新组件后可手动重建同一版本。
+- `official` 表示组件指纹未匹配，或同版本 ISO 和 CHR 的系统文件不同。CHR 保留官方授权，不含本地 Renew。Legacy 使用官方原盘，UEFI 仅转换启动分区。
 
 工作流自动获取官方 CHR 压缩包及对应的 SHA256，核对系统包签名、版本、内核和系统文件。校验失败会停止发布。
 普通 x86 部分按 ELF 结构定位，仍会拒绝不兼容的内核或镜像布局。所有构建需要通过签名、文件系统、镜像读回、指令模拟和磁盘格式比较检查才发布。静态校验不能代替新构建的整机启动测试。

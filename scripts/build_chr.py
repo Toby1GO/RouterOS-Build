@@ -58,15 +58,16 @@ def main():
                if x.name == b'boot/EFI/BOOT/BOOTX64.EFI']
     if kernels != [oldkernel]:
         raise ValueError('CHR boot kernel differs from signed package')
-    if pkg[NpkPartID.SQUASHFS].data != (work/'source.sfs').read_bytes():
-        raise ValueError('ISO and CHR system filesystems differ')
-    layout = match_layout(work)
+    # Only reuse ISO-derived files when the two verified systems are identical.
+    same_system = pkg[NpkPartID.SQUASHFS].data == (work/'source.sfs').read_bytes()
+    layout = match_layout(work) if same_system else None
     report = dict(version=ver, archive_sha256=archive_sha, disk_sha256=hashlib.sha256(base).hexdigest(),
                   profile=layout, system_partition_identical=True, private_key_embedded=False)
     if layout is None:
-        print(f'::warning::CHR {ver} has an unreviewed component. Keeping official CHR licensing.')
+        reason = 'unknown_component' if same_system else 'different_system'
+        print(f'::warning::CHR {ver} uses official licensing ({reason}). Local Renew is unavailable.')
         legacy, kernel = base, oldkernel
-        report.update(mode='official')
+        report.update(mode='official', fallback_reason=reason)
     else:
         print(f'CHR {ver} matches reviewed layout {layout}')
         legacy, kernel, emulation = build_custom(a, ver, layout, work, chrwork, out, base, parts, oldkernel)

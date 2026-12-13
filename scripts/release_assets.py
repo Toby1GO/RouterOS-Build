@@ -9,7 +9,9 @@ def chr_notes(report, ver):
     if report['version'] != ver or report['mode'] not in ('local', 'official'):
         raise ValueError('Unexpected CHR build version or mode')
     if report['mode'] == 'official':
-        return ('**CHR 使用官方授权，不包含本地 Renew。** 当前组件与已验证的版本不匹配。'
+        reason = ('同版本 ISO 和 CHR 的系统文件不同。' if report.get('fallback_reason') == 'different_system'
+                  else '当前组件与已验证的版本不匹配。')
+        return ('**CHR 使用官方授权，不包含本地 Renew。** ' + reason +
                 'Legacy 使用官方原盘，UEFI 仅转换启动分区。')
     if report['emulation']['version'] != ver or not report['emulation']['cases']['correct']['accepted']:
         raise ValueError('Missing successful CHR emulation for this version')
