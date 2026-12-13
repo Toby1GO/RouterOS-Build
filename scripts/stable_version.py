@@ -2,6 +2,8 @@
 import json
 import re
 import urllib.request
+import time
+from urllib.error import HTTPError, URLError
 
 
 def version(value):
@@ -10,12 +12,26 @@ def version(value):
     return value
 
 
+def fetch_metadata(url):
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                return response.read()
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if attempt == 2 or (isinstance(exc, HTTPError) and exc.code < 500 and exc.code != 429):
+                raise
+            time.sleep(2 ** attempt)
+
+
 def resolve_version(value=''):
     if value:
         version(value)
-    with urllib.request.urlopen('https://upgrade.mikrotik.com/routeros/upgrade.json', timeout=60) as response:
-        data = json.load(response)
+    data = json.loads(fetch_metadata('https://upgrade.mikrotik.com/routeros/upgrade.json'))
     stable = version(data['upgradePaths']['NEWESTa7.stable']['version'])
     if value and value != stable:
         raise ValueError(f'Only the official current stable release is allowed: {stable}; requested {value}')
     return stable
+
+
+if __name__ == '__main__':
+    print(resolve_version())

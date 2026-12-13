@@ -1,12 +1,9 @@
 name: Build and release RouterOS
 on:
+  schedule:
+    - cron: '23 22 * * *'  # 06:23 Asia/Shanghai
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Official current stable version; blank selects latest stable'
-        required: false
-        default: ''
-        type: string
       release:
         description: 'Publish a private repository Release after all checks pass'
         type: boolean
@@ -17,11 +14,40 @@ concurrency:
   group: routeros-release
   cancel-in-progress: false
 jobs:
-  build:
+  resolve:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.value }}
+      skip: ${{ steps.published.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve latest official stable
+        id: version
+        run: |
+          version=$(python3 scripts/stable_version.py)
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "### RouterOS $version (stable)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Skip previously published versions on scheduled runs
+        id: published
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > tags.txt
+          if awk -F- -v v="$VERSION" '$1=="routeros" && $2==v && $3~/^[0-9]+$/ && $4~/^[0-9]+$/ && NF==4 { found=1 } END { exit !found }' tags.txt; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "已发布 $VERSION，本次跳过构建。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,28 +59,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y squashfs-tools-ng qemu-utils
           python -m pip install -r requirements.txt
-      - name: Resolve official version
-        id: version
-        env:
-          REQUESTED_VERSION: ${{ inputs.version }}
-        run: |
-          version=$(python scripts/build_routeros.py --resolve-only --version "$REQUESTED_VERSION")
-          PYTHONPATH=scripts python -c 'import sys; from chr_profiles import profile_for; profile_for(sys.argv[1])' "$version"
-          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Build and verify ISO, installer IMG and NPKs
         env:
-          VERSION: ${{ steps.version.outputs.value }}
           CUSTOM_LICENSE_PRIVATE_KEY: ${{ secrets.CUSTOM_LICENSE_PRIVATE_KEY }}
           CUSTOM_LICENSE_PUBLIC_KEY: ${{ secrets.CUSTOM_LICENSE_PUBLIC_KEY }}
           CUSTOM_NPK_SIGN_PRIVATE_KEY: ${{ secrets.CUSTOM_NPK_SIGN_PRIVATE_KEY }}
           CUSTOM_NPK_SIGN_PUBLIC_KEY: ${{ secrets.CUSTOM_NPK_SIGN_PUBLIC_KEY }}
-        run: |
-          python scripts/build_routeros.py --version "$VERSION"
-          python tests/check_chr_profile.py "$VERSION"
-          python scripts/build_chr.py --version "$VERSION"
-      - name: Emulate patched loader entry
+        run: python scripts/build_routeros.py --version "$VERSION"
+      - name: Check CHR compatibility against the verified system package
+        run: python tests/check_chr_profile.py "$VERSION"
+      - name: Verify CHR download and build virtual disks
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          CUSTOM_LICENSE_PRIVATE_KEY: ${{ secrets.CUSTOM_LICENSE_PRIVATE_KEY }}
+          CUSTOM_LICENSE_PUBLIC_KEY: ${{ secrets.CUSTOM_LICENSE_PUBLIC_KEY }}
+          CUSTOM_NPK_SIGN_PRIVATE_KEY: ${{ secrets.CUSTOM_NPK_SIGN_PRIVATE_KEY }}
+          CUSTOM_NPK_SIGN_PUBLIC_KEY: ${{ secrets.CUSTOM_NPK_SIGN_PUBLIC_KEY }}
+        run: python scripts/build_chr.py --version "$VERSION"
+      - name: Emulate patched loader entry
         run: |
           python - <<'PY'
           import os, tarfile
@@ -65,13 +86,11 @@ jobs:
           PY
           python tests/check_loader_entry.py "build/routeros/$VERSION/loader.original"
       - name: Package virtual disks and download table
-        env:
-          VERSION: ${{ steps.version.outputs.value }}
         run: python scripts/release_assets.py --version "$VERSION"
       - name: Upload verified release assets
         uses: actions/upload-artifact@v4
         with:
-          name: routeros-${{ steps.version.outputs.value }}
+          name: routeros-${{ needs.resolve.outputs.version }}
           path: publish/
           if-no-files-found: error
           retention-days: 7
@@ -79,23 +98,23 @@ jobs:
         run: |
           echo 'Static signature, filesystem, ISO and IMG readback checks passed.' >> "$GITHUB_STEP_SUMMARY"
           echo 'New versions still require boot and activation testing.' >> "$GITHUB_STEP_SUMMARY"
-          cat publish/build.json >> "$GITHUB_STEP_SUMMARY"
+          cat publish/RELEASE.md >> "$GITHUB_STEP_SUMMARY"
   release:
-    if: inputs.release
-    needs: build
+    if: github.event_name == 'schedule' || inputs.release
+    needs: [resolve, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: routeros-${{ needs.build.outputs.version }}
+          name: routeros-${{ needs.resolve.outputs.version }}
           path: publish
       - name: Publish immutable build release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.resolve.outputs.version }}
           SOURCE_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}

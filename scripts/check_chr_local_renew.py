@@ -139,20 +139,20 @@ def check_identity(data,disk):
     return dict(accepted=True,level=level,deadline_raw=deadline)
 
 
-def run_checks(data, baseline, version='7.25.1'):
+def run_checks(data, baseline, version, layout):
     global BASE_DISK
     BASE_DISK = baseline[:512]
     cases={}
-    cases['correct'],disk=exercise(data,version=version)
+    cases['correct'],disk=exercise(data,version=layout)
     assert cases['correct']['accepted']
-    cases['repeat'],_=exercise(data,disk=disk,version=version)
+    cases['repeat'],_=exercise(data,disk=disk,version=layout)
     assert cases['repeat']['accepted']
     for name,kw in [('wrong_password',dict(password='wrong')),('wrong_account',dict(account='other')),
                     ('empty',dict(account='',password='')),('prefix',dict(account='loulanx')),
                     ('case_sensitive',dict(account='Loulan'))]:
-        result,_=exercise(data,version=version,**kw);assert not result['accepted'] and not result['calls'];cases[name]=result
+        result,_=exercise(data,version=layout,**kw);assert not result['accepted'] and not result['calls'];cases[name]=result
     for fault in ('not_chr','read','write','readback','signature'):
-        result,_=exercise(data,fault=fault,version=version);assert not result['accepted'] and 'refresh' not in result['calls'];cases[fault]=result
+        result,_=exercise(data,fault=fault,version=layout);assert not result['accepted'] and 'refresh' not in result['calls'];cases[fault]=result
     cases['original_identity_validator']=check_identity(data,disk)
     return dict(version=version,cases=cases,network_calls=0,storage_and_notification_apis_mocked=True,
                 keyman_sha256=hashlib.sha256(data).hexdigest())

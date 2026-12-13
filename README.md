@@ -1,7 +1,7 @@
 # RouterOS 私有构建
 
-Actions → **Build and release RouterOS** → **Run workflow**，版本留空获取官方最新 **stable**，保持 `release` 勾选。
-工作流仅构建和发布 stable；没有开发版、测试版或 long-term 频道选项。手动填写版本时必须等于官方当前 stable（beta/rc 及其他版本会被拒绝）；打包发布前再次校验频道。
+GitHub Actions 每天北京时间 06:23 检查官方 RouterOS 7 **stable**。如果当前版本还没有成功发布，工作流会自动构建、校验并创建 Release。已发布的版本会跳过，失败后下次检查会重试。
+需要立即重建时，选择 Actions → **Build and release RouterOS** → **Run workflow**，无需填写版本。取消勾选 `release` 可只生成构建产物。打包前会再次确认 stable 版本，避免混用不同版本的文件。
 完成后到 Releases，按下载表选择安装镜像或 CHR 磁盘。Windows 激活器及其编译文件仅保留本地，不再上传。
 
 ## 下载选择
@@ -19,11 +19,14 @@ Actions → **Build and release RouterOS** → **Run workflow**，版本留空�
 | Hyper-V 第一代 / 第二代 | Legacy vhd.zip / UEFI vhdx.zip |
 
 CHR 两版系统分区相同，启动分区分别为 ext2（Legacy）和 FAT16（UEFI），不是简单改名。
-UEFI 需要关闭 Secure Boot。本地 Renew 沿用账号 `loulan`、密码 `loulan`、等级 `p-unlimited`。
+UEFI 需要关闭 Secure Boot。请先看 Release 的 CHR 说明或 `chr-build.json` 的 `mode` 字段。
 
-**CHR 本地 Renew 已适配 7.25.1、7.25.2。** 每个版本使用独立的镜像哈希、keyman 校验和状态字段配置，导入函数按符号解析。未知版本在工作流版本解析阶段停止，必须适配并验证后才可发布；不能保证任意未来版本直接修补成功。
+- `local` 表示原始 keyman 文件与已验证的组件完全相同，且本地 Renew 模拟检查通过。账号和密码均为 `loulan`，等级为 `p-unlimited`。`profile` 是组件最初验证时的版本，镜像版本以 `version` 为准。
+- `official` 表示组件发生变化。CHR 保留官方授权，不含本地 Renew。Legacy 使用官方原盘，UEFI 仅转换启动分区。核对新组件后可手动重建同一版本。
+
+工作流自动获取官方 CHR 压缩包及对应的 SHA256，核对系统包签名、版本、内核和系统文件。校验失败会停止发布。
 普通 x86 部分按 ELF 结构定位，仍会拒绝不兼容的内核或镜像布局。所有构建需要通过签名、文件系统、镜像读回、指令模拟和磁盘格式比较检查才发布。静态校验不能代替新构建的整机启动测试。
-没有定时任务；每次手动运行生成独立 Release，不覆盖旧产物。
+每次发布使用独立标签，保留旧产物。
 
 ## 构建密钥
 
@@ -38,8 +41,10 @@ Ubuntu 24.04、Python 3.12：
 ```bash
 sudo apt-get install squashfs-tools-ng qemu-utils
 python -m pip install -r requirements.txt
-python scripts/build_routeros.py --version 7.25.2
-python scripts/build_chr.py --version 7.25.2
+version=$(python scripts/stable_version.py)
+python scripts/build_routeros.py --version "$version"
+python tests/check_chr_profile.py "$version"
+python scripts/build_chr.py --version "$version"
 ```
 
 默认从 `.private/signing.env` 读取密钥，也可使用同名环境变量。

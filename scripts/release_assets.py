@@ -5,6 +5,18 @@ from datetime import datetime,timezone
 from stable_version import resolve_version
 
 
+def chr_notes(report, ver):
+    if report['version'] != ver or report['mode'] not in ('local', 'official'):
+        raise ValueError('Unexpected CHR build version or mode')
+    if report['mode'] == 'official':
+        return ('**CHR 使用官方授权，不包含本地 Renew。** 当前组件与已验证的版本不匹配。'
+                'Legacy 使用官方原盘，UEFI 仅转换启动分区。')
+    if report['emulation']['version'] != ver or not report['emulation']['cases']['correct']['accepted']:
+        raise ValueError('Missing successful CHR emulation for this version')
+    return (f"CHR 本地 Renew 指令模拟通过，匹配 {report['profile']} 的组件。"
+            "账号和密码均为 `loulan`，等级为 `p-unlimited`。")
+
+
 def zipped(source):
     target=source.with_suffix(source.suffix+'.zip')
     with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:z.write(source,source.name)
@@ -17,6 +29,8 @@ def zipped(source):
 def main():
     p=argparse.ArgumentParser();p.add_argument('--version',required=True);p.add_argument('--output-dir',type=Path,default=Path('publish'));a=p.parse_args()
     out=a.output_dir;ver=resolve_version(a.version)
+    report=json.loads((out/'chr-build.json').read_text(encoding='utf-8'))
+    notes=chr_notes(report,ver)
     # Stable human-facing file names; the release tag distinguishes rebuilds.
     (out/f'mikrotik-{ver}-custom.iso').rename(out/f'mikrotik-{ver}.iso')
     zipped(out/f'install-image-{ver}-custom.img').rename(out/f'install-image-{ver}.img.zip')
@@ -27,6 +41,8 @@ def main():
     formats=[('qcow2','qcow2'),('vmdk','vmdk'),('vdi','vdi'),('vhd','vpc'),('vhdx','vhdx')]
     for mode in ('uefi','legacy-bios'):
         raw=out/f'chr-{ver}-{mode}.img'
+        if hashlib.sha256(raw.read_bytes()).hexdigest()!=report['variants'][mode]['sha256']:
+            raise ValueError(f'CHR image changed before packaging: {mode}')
         for ext,fmt in formats:
             if (mode == 'uefi' and ext == 'vhd') or (mode == 'legacy-bios' and ext == 'vhdx'):
                 continue
@@ -56,7 +72,9 @@ def main():
 
 ### CHR 虚拟机系统盘
 
-直接导入对应平台的磁盘；固件选择要与下载列一致。
+{notes}
+
+请按虚拟机启动方式选择磁盘。使用 UEFI 时请关闭 Secure Boot。
 
 | 平台 / 格式 | UEFI | Legacy BIOS |
 | --- | --- | --- |
@@ -64,13 +82,10 @@ def main():
     for label,ext in [('通用 Raw 磁盘','img'),('QEMU / KVM / PVE','qcow2'),('VMware','vmdk'),('VirtualBox','vdi'),('Hyper-V 第一代','vhd'),('Hyper-V 第二代','vhdx')]:
         text+=f'| {label} | {link(f"chr-{ver}-uefi.{ext}.zip")} | {link(f"chr-{ver}-legacy-bios.{ext}.zip")} |\n' if ext not in ('vhd','vhdx') else (f'| {label} | — | {link(f"chr-{ver}-legacy-bios.{ext}.zip")} |\n' if ext=='vhd' else f'| {label} | {link(f"chr-{ver}-uefi.{ext}.zip")} | — |\n')
     text+='''
-CHR 本地 Renew：账号 `loulan`，密码 `loulan`，等级 `p-unlimited`。UEFI 请关闭 Secure Boot。
-
 <details>
 <summary>校验与构建说明</summary>
 
-固件签名、镜像读回、本地 Renew 指令模拟及虚拟磁盘格式转换校验通过。新构建尚未做整机启动测试。
-CHR 本地 Renew 补丁当前适配 7.25.1、7.25.2，其他版本须适配后才能发布。
+固件签名、官方 CHR 压缩包 SHA256、镜像读回及虚拟磁盘格式转换校验通过。新构建尚未做整机启动测试。
 Windows 激活工具仅保留在本地，不随仓库或 Release 发布。
 
 '''
